@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+backend/.venv/
+__pycache__/
+*.py[cod]
+
+# Secrets & local env
+.env
+backend/.env
+frontend/.env
+frontend/.env.local
+frontend/.env.production
+*.keystore
+*.jks
+
+# Local DB & runtime storage
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+backend/storage/evidence/*
+backend/storage/reports/*
+
+# Build outputs
+frontend/dist/
+frontend/android/app/build/
+frontend/android/.gradle/
+frontend/android/local.properties
+.DS_Store
+Thumbs.db

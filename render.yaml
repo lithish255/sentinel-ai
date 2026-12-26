@@ -1,0 +1,33 @@
+# Render Blueprint — Free Web Service (FastAPI + Built React SPA + Test Sites)
+# Database: Use Neon PostgreSQL free tier (never expires; scales to zero instead of 30-day wipe)
+# Set DATABASE_URL, SENTINEL_BASE_URL, and optional API keys in the Render dashboard.
+services:
+  - type: web
+    name: sentinel-ai-hackathon
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: |
+      pip install --upgrade pip && pip install -r backend/requirements.txt
+      cd frontend && npm ci && npm run build
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: NODE_VERSION
+        value: 20.18.1
+      - key: SENTINEL_ENV
+        value: production
+      - key: SENTINEL_SECRET_KEY
+        generateValue: true
+      - key: SANDBOX_WEBHOOK_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: SENTINEL_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: "https://localhost,http://localhost,capacitor://localhost"
+      - key: LLM_PROVIDER
+        value: local
