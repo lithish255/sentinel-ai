@@ -132,8 +132,12 @@ if FRONTEND_DIST.exists():
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         if full_path.startswith(("api/", "test-sites/")):
-            return {"detail": "Not found"}
+            return JSONResponse(status_code=404, content={"detail": f"API endpoint '/{full_path}' not found"})
         candidate = FRONTEND_DIST / full_path
         if candidate.is_file():
             return FileResponse(str(candidate))
         return FileResponse(str(FRONTEND_DIST / "index.html"))
+
+    @app.api_route("/api/{api_path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])
+    def missing_api_route(api_path: str):
+        return JSONResponse(status_code=404, content={"detail": f"API endpoint '/api/{api_path}' not found"})

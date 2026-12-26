@@ -1,3 +1,5 @@
+import { Capacitor } from "@capacitor/core";
+
 const TOKEN_KEY = "sentinel_ai_token";
 const USER_KEY = "sentinel_ai_user";
 
@@ -44,12 +46,56 @@ export function clearAuth() {
   localStorage.removeItem(USER_KEY);
 }
 
+async function parseJsonSafely<T>(res: Response, endpoint: string): Promise<T> {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  const rawText = await res.text();
+  const trimmed = rawText.trimStart();
+
+  const looksLikeHtml =
+    contentType.includes("text/html") ||
+    /^<!doctype\s+html/i.test(trimmed) ||
+    /^<html[\s>]/i.test(trimmed);
+
+  if (looksLikeHtml) {
+    if (Capacitor.isNativePlatform() && !API_BASE_URL) {
+      throw new Error(
+        "Backend server URL is not configured in this APK build (VITE_API_BASE_URL is empty). " +
+          "Deploy the Sentinel AI backend over HTTPS and rebuild the APK with your live server URL."
+      );
+    }
+    throw new Error(
+      `The server returned an HTML page instead of JSON for ${endpoint} (HTTP ${res.status}). ` +
+        "Verify that the Sentinel AI backend is running and VITE_API_BASE_URL points to the live API server."
+    );
+  }
+
+  if (!trimmed) {
+    throw new Error(`Empty response received from server for ${endpoint} (HTTP ${res.status}).`);
+  }
+
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    throw new Error(
+      `Invalid JSON response received from ${endpoint} (HTTP ${res.status}). Please confirm the backend service is reachable.`
+    );
+  }
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (Capacitor.isNativePlatform() && !API_BASE_URL) {
+    throw new Error(
+      "Backend server URL is not configured in this APK build (VITE_API_BASE_URL is empty). " +
+        "Deploy the backend online (e.g. Render + Neon) and rebuild the APK with that HTTPS URL."
+    );
+  }
+
   const token = getToken();
   const headers: Record<string, string> = {
+    Accept: "application/json",
     ...((options.headers as Record<string, string>) || {}),
   };
   if (token) {
@@ -59,33 +105,42 @@ export async function apiRequest<T = any>(
     headers["Content-Type"] = "application/json";
   }
 
+  const url = resolveApiUrl(path);
   let res: Response;
   try {
-    res = await fetch(resolveApiUrl(path), { ...options, headers });
+    res = await fetch(url, { ...options, headers });
   } catch {
     throw new Error(
       "Unable to reach the Sentinel AI server. Check your internet connection — if using a free cloud tier, the server may be waking up (retry in 30s)."
     );
   }
+
   if (res.status === 401 && !path.includes("/api/auth/login")) {
     clearAuth();
     window.dispatchEvent(new Event("sentinel:logout"));
     throw new Error("Session expired. Please sign in again.");
   }
+
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
-      const err = await res.json();
+      const err = await parseJsonSafely<{ detail?: string }>(res, path);
       detail = err.detail || detail;
-    } catch {
-      // ignore
+    } catch (parseErr: any) {
+      detail = parseErr?.message || detail;
     }
     throw new Error(detail);
   }
-  return res.json();
+
+  return parseJsonSafely<T>(res, path);
 }
 
 export async function downloadAuthenticatedFile(path: string, fallbackFilename: string) {
+  if (Capacitor.isNativePlatform() && !API_BASE_URL) {
+    throw new Error(
+      "Backend server URL is not configured in this APK build (VITE_API_BASE_URL is empty)."
+    );
+  }
   const token = getToken();
   const res = await fetch(resolveApiUrl(path), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
