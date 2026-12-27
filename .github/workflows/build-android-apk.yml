@@ -14,6 +14,9 @@ on:
       - "frontend/**"
       - ".github/workflows/build-android-apk.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -106,3 +109,14 @@ jobs:
           name: SentinelAI-Release-APK
           path: frontend/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+      - name: Publish direct APK download via GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk /tmp/SentinelAI.apk
+          gh release view latest-apk -R "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create latest-apk -R "${{ github.repository }}" \
+              --title "Sentinel AI Android APK (Latest)" \
+              --notes "Direct installable Android APK connected to https://sentinel-ai-hackathon.onrender.com (Package ID: in.sentinelai.cybercrime)."
+          gh release upload latest-apk /tmp/SentinelAI.apk -R "${{ github.repository }}" --clobber
