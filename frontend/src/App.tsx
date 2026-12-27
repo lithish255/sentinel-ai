@@ -171,9 +171,15 @@ export default function App() {
 
   const currentMeta = ALL_PAGES.find((p) => p.id === page) || ALL_PAGES[0];
 
-  const handleLogout = () => {
-    clearAuth();
-    setUser(null);
+  const handleLogout = async () => {
+    try {
+      await apiRequest("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local session even if server is temporarily unreachable
+    } finally {
+      clearAuth();
+      setUser(null);
+    }
   };
 
   const navigate = (target: string) => {

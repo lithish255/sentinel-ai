@@ -12,7 +12,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, require_roles
-from ..config import settings
+from ..config import REPORTS_DIR, settings
 from ..database import get_db
 from ..models import (
     AuditLog,
@@ -361,9 +361,9 @@ def download_report(report_id: str, _: User = Depends(get_current_user), db: Ses
     r = db.get(InvestigationReport, report_id)
     if not r:
         raise HTTPException(status_code=404, detail="Report not found")
-    p = Path(r.file_path)
-    if not p.exists():
-        raise HTTPException(status_code=404, detail="Report file missing from storage")
+    p = Path(r.file_path).resolve()
+    if not p.is_relative_to(REPORTS_DIR.resolve()) or not p.exists():
+        raise HTTPException(status_code=404, detail="Report file missing or outside approved storage")
     media_types = {
         "pdf": "application/pdf",
         "csv": "text/csv",

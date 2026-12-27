@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import secrets
+import warnings
 from pathlib import Path
 from typing import List
 
@@ -29,12 +31,22 @@ def _load_dotenv(env_path: Path) -> None:
 _load_dotenv(BASE_DIR / ".env")
 
 
+_raw_secret = os.getenv("SENTINEL_SECRET_KEY", "")
+_env_name = os.getenv("SENTINEL_ENV", "development").lower()
+if not _raw_secret:
+    if _env_name == "production":
+        warnings.warn(
+            "SENTINEL_SECRET_KEY is unset in production; generating ephemeral CSPRNG secret.",
+            RuntimeWarning,
+        )
+        _raw_secret = secrets.token_urlsafe(48)
+    else:
+        _raw_secret = "sentinel-ai-dev-secret-key-replace-in-production-9f4c2a1b"
+
+
 class Settings:
-    ENV: str = os.getenv("SENTINEL_ENV", "development")
-    SECRET_KEY: str = os.getenv(
-        "SENTINEL_SECRET_KEY",
-        "sentinel-ai-dev-secret-key-replace-in-production-9f4c2a1b",
-    )
+    ENV: str = _env_name
+    SECRET_KEY: str = _raw_secret
     ACCESS_TOKEN_MINUTES: int = int(os.getenv("SENTINEL_ACCESS_TOKEN_MINUTES", "480"))
 
     DATABASE_URL: str = os.getenv(

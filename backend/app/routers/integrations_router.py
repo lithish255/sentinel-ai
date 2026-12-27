@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import uuid
 from typing import Optional
@@ -87,18 +88,35 @@ def refresh_platform_health(user: User = Depends(get_current_user), db: Session 
 
 # ---- Genuine Webhook Receivers (Telegram, WhatsApp, Messenger, Instagram) ----
 
+MAX_WEBHOOK_BYTES = 256 * 1024  # 256 KB safety cap
+
+
+def _parse_webhook_json(raw: bytes) -> dict:
+    if len(raw) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Webhook payload exceeds 256 KB limit")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Root JSON must be an object")
+        return data
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed webhook JSON payload")
+
+
 @router.post("/api/webhooks/telegram")
 async def telegram_webhook(request: Request, db: Session = Depends(get_db)):
     raw = await request.body()
+    if len(raw) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Webhook payload exceeds 256 KB limit")
     sig = request.headers.get("X-Sentinel-Signature", "")
     tg_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     if settings.TELEGRAM_BOT_TOKEN:
-        if tg_secret and tg_secret != settings.TELEGRAM_WEBHOOK_SECRET:
-            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token")
+        if not hmac.compare_digest(tg_secret, settings.TELEGRAM_WEBHOOK_SECRET):
+            raise HTTPException(status_code=403, detail="Invalid or missing Telegram webhook secret token")
     else:
         if not verify_sandbox_signature(raw, sig):
             raise HTTPException(status_code=403, detail="Invalid HMAC X-Sentinel-Signature for Telegram sandbox webhook")
-    payload = json.loads(raw.decode("utf-8"))
+    payload = _parse_webhook_json(raw)
     conn = get_connector("telegram")
     events = conn.parse_webhook(payload)
     results = []
@@ -123,11 +141,13 @@ def whatsapp_verify(
 @router.post("/api/webhooks/whatsapp")
 async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
     raw = await request.body()
+    if len(raw) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Webhook payload exceeds 256 KB limit")
     sig = request.headers.get("X-Sentinel-Signature", "")
     if not (settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID):
         if not verify_sandbox_signature(raw, sig):
             raise HTTPException(status_code=403, detail="Invalid HMAC X-Sentinel-Signature for WhatsApp sandbox webhook")
-    payload = json.loads(raw.decode("utf-8"))
+    payload = _parse_webhook_json(raw)
     conn = get_connector("whatsapp")
     events = conn.parse_webhook(payload)
     results = []

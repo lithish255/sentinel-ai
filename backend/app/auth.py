@@ -18,6 +18,38 @@ from .models import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+# In-memory JWT revocation list (maps jti -> expiry epoch); checked on every protected call
+_REVOKED_JTIS: dict[str, int] = {}
+
+
+def _prune_revoked() -> None:
+    now_ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
+    expired = [k for k, exp in _REVOKED_JTIS.items() if exp < now_ts]
+    for k in expired:
+        _REVOKED_JTIS.pop(k, None)
+
+
+def revoke_token(token: str) -> bool:
+    """Revoke a JWT token server-side by recording its unique jti until natural expiry."""
+    try:
+        payload = decode_access_token(token)
+    except Exception:
+        return False
+    jti = payload.get("jti")
+    exp = int(payload.get("exp", 0))
+    if not jti:
+        return False
+    _prune_revoked()
+    _REVOKED_JTIS[jti] = exp
+    return True
+
+
+def is_token_revoked(jti: Optional[str]) -> bool:
+    if not jti:
+        return False
+    _prune_revoked()
+    return jti in _REVOKED_JTIS
+
 
 def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -53,6 +85,7 @@ def create_access_token(user: User) -> str:
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": user.id,
+        "jti": secrets.token_hex(16),
         "username": user.username,
         "role": user.role.name if user.role else "investigator",
         "iat": int(now.timestamp()),
@@ -80,6 +113,8 @@ def decode_access_token(token: str) -> dict:
     payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
     if int(dt.datetime.now(dt.timezone.utc).timestamp()) > int(payload.get("exp", 0)):
         raise ValueError("Token expired")
+    if is_token_revoked(payload.get("jti")):
+        raise ValueError("Token has been revoked (signed out)")
     return payload
 
 

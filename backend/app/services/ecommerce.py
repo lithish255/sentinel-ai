@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import socket
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -13,6 +15,30 @@ from ..config import settings
 from ..models import AIAction, EcommerceSite, utcnow
 from .evidence import preserve_evidence
 from .extractor import extract_entities_from_text
+
+# SSRF Guard: permit only http(s) public hosts (never metadata/RFC1918/loopback/file://)
+def _validate_outbound_url(url: str) -> str | None:
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return "Malformed URL rejected."
+    if parsed.scheme not in ("http", "https"):
+        return f"URL scheme '{parsed.scheme}' blocked. Only http/https allowed."
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "URL missing hostname."
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local"):
+        return "Direct outbound fetch to loopback/local host blocked (SSRF protection)."
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return f"Outbound fetch to non-public address ({ip}) blocked (SSRF protection)."
+    except socket.gaierror:
+        return f"Hostname '{host}' could not be resolved."
+    return None
+
 
 # Authorized local test site host allowlist (plus user-explicitly approved URLs)
 def _is_blocked_auth_or_captcha(soup: BeautifulSoup, html_text: str) -> str | None:
@@ -154,8 +180,15 @@ async def analyze_ecommerce_site(
     html_text = html_override or ""
     status_code = 200
     if not html_text:
+        ssrf_err = _validate_outbound_url(site.url)
+        if ssrf_err:
+            site.status = "restricted"
+            site.analysis_notes = ssrf_err
+            site.last_scanned_at = utcnow()
+            db.flush()
+            return site
         try:
-            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
                 resp = await client.get(
                     site.url,
                     headers={"User-Agent": "SentinelAI-Authorized-Inspector/1.0 (+ethical-research)"},
@@ -257,9 +290,13 @@ async def submit_site_interaction(
     if not endpoint or iface.get("method") == "LINK":
         return {"ok": False, "error": "Selected interface is a passive link, not a submittable endpoint."}
 
+    ssrf_err = _validate_outbound_url(endpoint)
+    if ssrf_err:
+        return {"ok": False, "error": ssrf_err}
+
     reply_payload: dict[str, Any] = {}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             if iface["type"] == "chat_widget":
                 resp = await client.post(
                     endpoint,

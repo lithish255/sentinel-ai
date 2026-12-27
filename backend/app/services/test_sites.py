@@ -78,13 +78,25 @@ NOVADEALS_HTML = """<!DOCTYPE html>
       const message = document.getElementById('chat-msg').value.trim();
       if (!message) return;
       const log = document.getElementById('chat-log');
-      log.innerHTML += `<div><strong>${sender}:</strong> ${message}</div>`;
+      const uRow = document.createElement('div');
+      const uLabel = document.createElement('strong');
+      uLabel.textContent = sender + ': ';
+      uRow.appendChild(uLabel);
+      uRow.appendChild(document.createTextNode(message));
+      log.appendChild(uRow);
       const res = await fetch('/test-sites/novadeals/api/chat', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({sender, message})
       });
       const data = await res.json();
-      log.innerHTML += `<div style="color:#0f294a;margin-top:4px;"><strong>Seller Bot:</strong> ${data.reply}</div>`;
+      const bRow = document.createElement('div');
+      bRow.style.color = '#0f294a';
+      bRow.style.marginTop = '4px';
+      const bLabel = document.createElement('strong');
+      bLabel.textContent = 'Seller Bot: ';
+      bRow.appendChild(bLabel);
+      bRow.appendChild(document.createTextNode(data.reply || ''));
+      log.appendChild(bRow);
       document.getElementById('chat-msg').value = '';
     }
   </script>

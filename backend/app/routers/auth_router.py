@@ -3,10 +3,11 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..auth import create_access_token, get_current_user, hash_password, require_roles, verify_password
+from ..auth import bearer_scheme, create_access_token, get_current_user, hash_password, require_roles, revoke_token, verify_password
 from ..database import get_db
 from ..models import Role, User, utcnow
 from ..services.audit import log_audit
@@ -71,6 +72,18 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     )
     db.commit()
     return {"access_token": token, "token_type": "bearer", "user": _serialize_user(user)}
+
+
+@router.post("/logout")
+def logout(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    revoked = revoke_token(credentials.credentials) if credentials and credentials.credentials else False
+    log_audit(db, action="logout", entity_type="user", entity_id=user.id, details={"token_revoked": revoked}, user=user)
+    db.commit()
+    return {"ok": True, "token_revoked": revoked}
 
 
 @router.get("/me")
